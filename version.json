@@ -1,0 +1,9 @@
+{
+ "version": "1.1.0",
+ "notes": "첫 자동 업데이트 버전",
+ "files": {
+  "app.py": "96353c8f34c61044dad5c514fb3650ab3e05288c09c4c0a473577897178f39b4",
+  "engine.py": "16b54fd7dce6185d99e6eb038433fcdc222c6ac4fc5019be5cd3f6f19bc328e0",
+  "updater.py": "bd3bc98e0b66779c95d53ae4a256726150e3e4b290b0c0bc429817686e97fb26"
+ }
+}
