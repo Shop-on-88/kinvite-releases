@@ -1,3 +1,5 @@
+import csv
+import datetime
 import os
 import re
 import subprocess
@@ -5,8 +7,9 @@ import sys
 import threading
 import tkinter as tk
 import webbrowser
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import phonefile
 import updater
 from engine import DEFAULT_MSG, MODES, Engine, Store, app_dir
 
@@ -140,6 +143,12 @@ class App:
         ttk.Button(bar, text="전체 선택", command=lambda: self.set_all(True)).pack(side="right", padx=2)
         self.count_lbl = ttk.Label(bar, text="0명", style="Dim.TLabel")
         self.count_lbl.pack(side="right", padx=10)
+        bar2 = ttk.Frame(lf, style="Panel.TFrame")
+        bar2.pack(fill="x", padx=8, pady=(0, 6))
+        ttk.Button(bar2, text="📥 파일로 연락처 등록", command=self.import_dialog).pack(side="left", padx=2)
+        ttk.Button(bar2, text="💾 내 연락처 백업(다운로드)", command=self.export_contacts).pack(side="left", padx=2)
+        ttk.Label(bar2, text="전화번호 파일(csv·txt·엑셀)을 올려 한 번에 연락처로 등록하고, 등록된 연락처는 파일로 내려받습니다.",
+                  style="Dim.TLabel").pack(side="left", padx=10)
 
         cols = ("sel", "name", "user", "state")
         self.tree = ttk.Treeview(lf, columns=cols, show="headings", height=4, selectmode="none")
@@ -305,6 +314,256 @@ class App:
         subprocess.Popen([sys.executable] + sys.argv, cwd=app_dir())
         self.root.destroy()
         os._exit(0)
+
+    # ---------- 연락처 파일 등록 / 백업 ----------
+    def _py_for_pip(self):
+        d = os.path.dirname(sys.executable)
+        for n in ("python.exe", "python"):
+            p = os.path.join(d, n)
+            if os.path.exists(p):
+                return p
+        return sys.executable
+
+    def ensure_openpyxl(self):
+        try:
+            import openpyxl  # noqa
+            return True
+        except ImportError:
+            pass
+        self.log("엑셀 파일을 읽는 기능을 설치하는 중입니다... (처음 한 번)")
+        try:
+            flags = 0x08000000 if os.name == "nt" else 0
+            r = subprocess.run([self._py_for_pip(), "-m", "pip", "install", "-q", "openpyxl"],
+                               capture_output=True, creationflags=flags, timeout=180)
+            import importlib
+            importlib.invalidate_caches()
+            import openpyxl  # noqa
+            return r.returncode == 0
+        except Exception as e:  # noqa
+            self.log("엑셀 기능 설치 실패: %s — 엑셀을 CSV로 저장해서 올려 주세요." % e)
+            return False
+
+    def export_contacts(self):
+        a = self.acct()
+        if not a:
+            return
+        self.log("내 연락처를 불러오는 중...")
+
+        def ok(rows):
+            if not rows:
+                messagebox.showinfo("연락처 백업", "저장할 연락처가 없습니다.")
+                return
+            fn = filedialog.asksaveasfilename(
+                title="연락처 백업 저장", defaultextension=".csv",
+                initialfile="telegram_contacts_%s.csv" % datetime.date.today().strftime("%Y%m%d"),
+                filetypes=[("CSV 파일 (엑셀에서 열림)", "*.csv")])
+            if not fn:
+                return
+            nophone = 0
+            try:
+                with open(fn, "w", encoding="utf-8-sig", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(["전화번호", "이름", "성", "아이디", "텔레그램ID"])
+                    for r in rows:
+                        ph = ("+" + r["phone"].lstrip("+")) if r.get("phone") else ""
+                        if not ph:
+                            nophone += 1
+                        w.writerow([ph, r.get("first") or r["name"], r.get("last", ""),
+                                    ("@" + r["username"]) if r["username"] else "", "id:%s" % r["id"]])
+            except Exception as e:  # noqa
+                messagebox.showerror("연락처 백업", "저장하지 못했습니다.\n%s" % e)
+                return
+            msg = "연락처 %d명을 저장했습니다.\n%s" % (len(rows), fn)
+            if nophone:
+                msg += "\n\n전화번호가 비어 있는 연락처 %d명은 번호를 가져올 수 없어 이름·아이디만 저장됩니다." % nophone
+            self.log("연락처 %d명 백업 저장: %s" % (len(rows), fn))
+            messagebox.showinfo("연락처 백업", msg)
+        self.call(self.eng.get_contacts(a), ok)
+
+    def import_dialog(self):
+        a = self.acct()
+        if not a:
+            return
+        if self.running:
+            messagebox.showinfo("K INVITE", "다른 작업이 실행 중입니다. 끝난 뒤에 해 주세요.")
+            return
+        ic = self.store.cfg.setdefault("import", {"limit": 300, "batch": 50, "dmin": 15, "dmax": 30, "cc": "82", "load": True})
+        d = tk.Toplevel(self.root)
+        d.title("파일로 연락처 등록")
+        d.configure(bg=PANEL)
+        d.geometry("600x640")
+        d.transient(self.root)
+        f = ttk.Frame(d, style="Panel.TFrame")
+        f.pack(fill="both", expand=True, padx=16, pady=14)
+        st = {"items": [], "rows": [], "report": [], "path": "", "rawrows": None}
+        v_path = tk.StringVar()
+        v_cc = tk.StringVar(value=str(ic.get("cc", "82")))
+        v_lim = tk.StringVar(value=str(ic["limit"]))
+        v_batch = tk.StringVar(value=str(ic["batch"]))
+        v_dmin = tk.StringVar(value=str(ic["dmin"]))
+        v_dmax = tk.StringVar(value=str(ic["dmax"]))
+        v_load = tk.BooleanVar(value=ic.get("load", True))
+
+        ttk.Label(f, text="① 전화번호 파일 (csv · txt · 엑셀)", style="Panel.TLabel").pack(anchor="w")
+        r1 = ttk.Frame(f, style="Panel.TFrame")
+        r1.pack(fill="x", pady=4)
+        ttk.Entry(r1, textvariable=v_path, state="readonly").pack(side="left", fill="x", expand=True)
+        btn_file = ttk.Button(r1, text="파일 선택")
+        btn_file.pack(side="left", padx=6)
+        ttk.Label(f, text="한 줄에 번호 하나 (이름이 있으면 같은 줄에 함께). 예)  홍길동, 010-1234-5678   또는   +639159205000",
+                  style="Dim.TLabel", wraplength=540).pack(anchor="w")
+
+        ttk.Label(f, text="② 기본 국가번호 (+ 없이 쓴 번호에 붙입니다)", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
+        r2 = ttk.Frame(f, style="Panel.TFrame")
+        r2.pack(fill="x", pady=4)
+        ttk.Entry(r2, textvariable=v_cc, width=6).pack(side="left")
+        ttk.Label(r2, text="  한국 82 · 필리핀 63 · 미국 1 · 일본 81 (0으로 시작하는 번호는 0을 빼고 붙입니다)", style="Dim.TLabel").pack(side="left")
+        summ = ttk.Label(f, text="파일을 선택해 주세요.", style="Panel.TLabel", wraplength=540, justify="left")
+        summ.pack(anchor="w", pady=10)
+
+        ttk.Label(f, text="③ 등록 속도 (텔레그램 제한을 피하려고 나눠서 천천히 등록합니다)", style="Panel.TLabel").pack(anchor="w")
+        r3 = ttk.Frame(f, style="Panel.TFrame")
+        r3.pack(fill="x", pady=4)
+        ttk.Label(r3, text="오늘 최대", style="Panel.TLabel").pack(side="left")
+        ttk.Spinbox(r3, from_=10, to=2000, textvariable=v_lim, width=6).pack(side="left", padx=4)
+        ttk.Label(r3, text="개 · 한 번에", style="Panel.TLabel").pack(side="left")
+        ttk.Spinbox(r3, from_=5, to=100, textvariable=v_batch, width=5).pack(side="left", padx=4)
+        ttk.Label(r3, text="개 · 간격", style="Panel.TLabel").pack(side="left")
+        ttk.Spinbox(r3, from_=5, to=600, textvariable=v_dmin, width=5).pack(side="left", padx=4)
+        ttk.Label(r3, text="~", style="Panel.TLabel").pack(side="left")
+        ttk.Spinbox(r3, from_=5, to=900, textvariable=v_dmax, width=5).pack(side="left", padx=4)
+        ttk.Label(r3, text="초", style="Panel.TLabel").pack(side="left")
+        ttk.Checkbutton(f, text="등록되면 메인 화면 목록에 바로 불러오기 (바로 초대할 수 있게)", variable=v_load).pack(anchor="w", pady=(8, 0))
+
+        pb = ttk.Progressbar(f, mode="determinate")
+        pb.pack(fill="x", pady=(14, 4))
+        status = ttk.Label(f, text="", style="Dim.TLabel", wraplength=540, justify="left")
+        status.pack(anchor="w")
+        r4 = ttk.Frame(f, style="Panel.TFrame")
+        r4.pack(fill="x", pady=12)
+        btn_go = ttk.Button(r4, text="▶ 등록 시작", style="Gold.TButton", state="disabled")
+        btn_go.pack(side="left")
+        btn_stop = ttk.Button(r4, text="■ 중지", state="disabled", command=self.stop)
+        btn_stop.pack(side="left", padx=8)
+        btn_rep = ttk.Button(r4, text="결과 파일 저장", state="disabled")
+        btn_rep.pack(side="left")
+
+        def alive():
+            try:
+                return d.winfo_exists()
+            except Exception:
+                return False
+
+        def recalc(*_):
+            if st["rawrows"] is None:
+                return
+            items, invalid, dup = phonefile.parse_numbers(st["rawrows"], v_cc.get())
+            st["items"] = items
+            done = sum(1 for it in items if self.store.is_done("import", "phones", it["phone"]))
+            txt = "사용할 수 있는 번호 %d개" % len(items)
+            if dup:
+                txt += " · 중복 %d개 제외" % dup
+            if invalid:
+                txt += " · 형식이 잘못된 번호 %d개 제외 (예: %s)" % (len(invalid), invalid[0])
+            if done:
+                txt += "\n이미 등록 처리한 번호 %d개는 건너뜁니다." % done
+            summ.configure(text=txt)
+            btn_go.configure(state="normal" if len(items) > done and not self.running else "disabled")
+
+        def loaded(rows, err):
+            if not alive():
+                return
+            if err is not None:
+                summ.configure(text="파일을 읽지 못했습니다: %s" % err)
+                return
+            st["rawrows"] = rows
+            recalc()
+
+        def pick():
+            fn = filedialog.askopenfilename(parent=d, title="전화번호 파일 선택", filetypes=[
+                ("전화번호 파일", "*.csv *.txt *.xlsx *.xlsm"), ("모든 파일", "*.*")])
+            if not fn:
+                return
+            v_path.set(fn)
+            summ.configure(text="파일을 읽는 중...")
+
+            def work():
+                try:
+                    if fn.lower().endswith((".xlsx", ".xlsm")) and not self.ensure_openpyxl():
+                        raise RuntimeError("엑셀 읽기 기능이 없습니다. 엑셀을 CSV로 저장해서 올려 주세요.")
+                    rows, err = phonefile.read_rows(fn), None
+                except Exception as e:  # noqa
+                    rows, err = None, e
+                self.ui(loaded, rows, err)
+            threading.Thread(target=work, daemon=True).start()
+
+        def start():
+            try:
+                lim, bat = max(1, int(v_lim.get())), max(1, min(100, int(v_batch.get())))
+                dmin, dmax = max(5, int(v_dmin.get())), max(5, int(v_dmax.get()))
+            except ValueError:
+                messagebox.showwarning("K INVITE", "속도 칸에는 숫자를 입력해 주세요.", parent=d)
+                return
+            self.store.cfg["import"] = {"limit": lim, "batch": bat, "dmin": dmin, "dmax": dmax,
+                                        "cc": v_cc.get().strip(), "load": bool(v_load.get())}
+            self.store.save_cfg()
+            todo = [it for it in st["items"] if not self.store.is_done("import", "phones", it["phone"])]
+            if not messagebox.askyesno("연락처 등록", "번호 %d개를 이 계정의 연락처로 등록합니다.\n(오늘 최대 %d개까지, %d개씩 나눠서 진행)\n\n시작할까요?" % (
+                    len(todo), lim, bat), parent=d):
+                return
+            self.running = True
+            self.start_btn.configure(state="disabled")
+            self.stop_btn.configure(state="normal")
+            btn_go.configure(state="disabled")
+            btn_stop.configure(state="normal")
+            btn_file.configure(state="disabled")
+            self.log("연락처 등록 시작: 번호 %d개" % len(todo))
+
+            def prog(i, t):
+                def _p():
+                    if alive():
+                        pb.configure(maximum=max(t, 1), value=i)
+                        status.configure(text="%d / %d 처리" % (i, t))
+                self.ui(_p)
+
+            def fin(summary, rows, report):
+                def _f():
+                    self.running = False
+                    self.start_btn.configure(state="normal")
+                    self.stop_btn.configure(state="disabled")
+                    self.log(summary)
+                    st["rows"], st["report"] = rows, report
+                    if v_load.get() and rows:
+                        self.add_rows(rows)
+                    if alive():
+                        status.configure(text=summary)
+                        btn_stop.configure(state="disabled")
+                        btn_file.configure(state="normal")
+                        btn_rep.configure(state="normal" if report else "disabled")
+                        recalc()
+                        messagebox.showinfo("연락처 등록", summary + ("\n\n등록된 사람은 메인 화면 목록에 불러왔습니다." if (v_load.get() and rows) else ""), parent=d)
+                self.ui(_f)
+            cb = {"log": self.log, "progress": prog, "finished": fin}
+            opt = {"limit": lim, "batch": bat, "dmin": dmin, "dmax": dmax}
+            self.eng.submit(self.eng.import_contacts(a, st["items"], opt, cb))
+
+        def save_report():
+            fn = filedialog.asksaveasfilename(parent=d, title="결과 파일 저장", defaultextension=".csv",
+                                              initialfile="contacts_import_result_%s.csv" % datetime.datetime.now().strftime("%Y%m%d_%H%M"),
+                                              filetypes=[("CSV 파일", "*.csv")])
+            if not fn:
+                return
+            with open(fn, "w", encoding="utf-8-sig", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["전화번호", "이름", "결과"])
+                for ph, nm, stt in st["report"]:
+                    w.writerow([ph, nm, stt])
+            messagebox.showinfo("결과 파일", "저장했습니다.\n" + fn, parent=d)
+
+        btn_file.configure(command=pick)
+        btn_go.configure(command=start)
+        btn_rep.configure(command=save_report)
+        v_cc.trace_add("write", recalc)
 
     # ---------- 계정 ----------
     def check_login(self):

@@ -123,13 +123,13 @@ class Store:
                 return 0
             return int(s.get("counts", {}).get(cat, 0))
 
-    def inc(self, acct, cat):
+    def inc(self, acct, cat, n=1):
         with self.lock:
             s = self.stats.setdefault(acct, {})
             if s.get("date") != self._today():
                 s["date"] = self._today()
                 s["counts"] = {}
-            s["counts"][cat] = int(s["counts"].get(cat, 0)) + 1
+            s["counts"][cat] = int(s["counts"].get(cat, 0)) + n
             self._save(self.p_stats, self.stats)
 
 
@@ -141,6 +141,9 @@ def pack_user(u, is_contact=False):
         "name": name or "(이름 없음)",
         "username": getattr(u, "username", None) or "",
         "is_contact": is_contact,
+        "phone": getattr(u, "phone", None) or "",
+        "first": getattr(u, "first_name", None) or "",
+        "last": getattr(u, "last_name", None) or "",
     }
 
 
@@ -301,6 +304,92 @@ class Engine:
         if getattr(res, "missing_invitees", None):
             return "private"
         return "added"
+
+    async def import_contacts(self, acct, items, opt, cb):
+        """전화번호 목록을 텔레그램 연락처로 등록. cb: log, progress(i,total), finished(summary, rows, report)"""
+        self.stop.clear()
+        self.busy = True
+        registered_rows, report = [], []
+        reg = nf = retry_n = 0
+        try:
+            c = await self.client(acct)
+            if not await c.is_user_authorized():
+                raise StopRun("로그인이 풀려 있습니다. 계정을 다시 로그인해 주세요.")
+            limit, batch = int(opt["limit"]), max(1, int(opt["batch"]))
+            dmin, dmax = float(opt["dmin"]), float(opt["dmax"])
+            if dmax < dmin:
+                dmax = dmin
+            todo = []
+            for it in items:
+                if self.store.is_done("import", "phones", it["phone"]):
+                    report.append((it["phone"], it["first"], "이미 처리한 번호(건너뜀)"))
+                else:
+                    todo.append(it)
+            total = len(todo)
+            i = 0
+            while i < total:
+                cb["progress"](i, total)
+                if self.stop.is_set():
+                    cb["log"]("사용자가 중지했습니다.")
+                    break
+                left = limit - self.store.used(acct, "import")
+                if left <= 0:
+                    cb["log"]("오늘 등록 한도(%d개)에 도달해서 멈춥니다. 내일 이어서 하세요." % limit)
+                    break
+                chunk = todo[i:i + min(batch, left)]
+                inputs = [types.InputPhoneContact(client_id=i + k, phone=it["phone"],
+                                                  first_name=it["first"] or it["phone"], last_name=it["last"] or "")
+                          for k, it in enumerate(chunk)]
+                res = None
+                for attempt in (1, 2):
+                    try:
+                        res = await c(functions.contacts.ImportContactsRequest(contacts=inputs))
+                        break
+                    except errors.FloodWaitError as e:
+                        if e.seconds > 600 or attempt == 2:
+                            cb["log"]("텔레그램이 %d초 대기를 요구해서 중지합니다. 나중에 다시 하세요." % e.seconds)
+                            raise StopRun("flood")
+                        cb["log"]("텔레그램 대기 요구 %d초 — 기다리는 중..." % e.seconds)
+                        await self._sleep(e.seconds + 3)
+                if res is None:
+                    break
+                users = {u.id: u for u in res.users}
+                for u in res.users:
+                    self.ucache[(acct, u.id)] = u
+                found = {ic.client_id: ic.user_id for ic in res.imported}
+                retry = set(getattr(res, "retry_contacts", None) or [])
+                for k, it in enumerate(chunk):
+                    cid = i + k
+                    if cid in found:
+                        reg += 1
+                        u = users.get(found[cid])
+                        if u is not None:
+                            row = pack_user(u, True)
+                            row["phone"] = it["phone"].lstrip("+")
+                            registered_rows.append(row)
+                        report.append((it["phone"], it["first"], "등록됨 (텔레그램 사용자)"))
+                        self.store.mark_done("import", "phones", it["phone"])
+                    elif cid in retry:
+                        retry_n += 1
+                        report.append((it["phone"], it["first"], "나중에 다시 시도 필요"))
+                    else:
+                        nf += 1
+                        report.append((it["phone"], it["first"], "텔레그램 없음"))
+                        self.store.mark_done("import", "phones", it["phone"])
+                self.store.inc(acct, "import", len(chunk))
+                i += len(chunk)
+                cb["log"]("%d / %d 처리 — 텔레그램 사용자 %d명 확인" % (i, total, reg))
+                if i < total and not self.stop.is_set():
+                    await self._sleep(random.uniform(dmin, dmax))
+            cb["progress"](min(i, total), total)
+        except StopRun as e:
+            cb["log"]("중지됨: %s" % e)
+        except Exception as e:  # noqa
+            cb["log"]("오류로 중지: %s" % e)
+        finally:
+            self.busy = False
+            cb["finished"]("완료 — 텔레그램 사용자 %d명 등록 / 텔레그램 없음 %d / 재시도 필요 %d" % (reg, nf, retry_n),
+                           registered_rows, report)
 
     async def run_job(self, acct, mode, target_ref, rows, opt, cb):
         """mode: contacts | dm | strangers.  cb: log(str), status(key,str), progress(i,total), finished(str)"""

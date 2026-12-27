@@ -1,9 +1,10 @@
 {
- "version": "1.1.0",
- "notes": "첫 자동 업데이트 버전",
+ "version": "1.2.0",
+ "notes": "전화번호 파일로 연락처 등록 · 연락처 백업(다운로드) 기능 추가",
  "files": {
-  "app.py": "96353c8f34c61044dad5c514fb3650ab3e05288c09c4c0a473577897178f39b4",
-  "engine.py": "16b54fd7dce6185d99e6eb038433fcdc222c6ac4fc5019be5cd3f6f19bc328e0",
-  "updater.py": "bd3bc98e0b66779c95d53ae4a256726150e3e4b290b0c0bc429817686e97fb26"
+  "app.py": "98db748dc1bee92760447513c3118837c7a34a84aa65f2ca166c27b3c24a4f76",
+  "engine.py": "ff3fe581e33bf6e5e50f4c2e32d1ee2eb58708fdaadc5d83c27a55af7237329b",
+  "updater.py": "0eba7af7fe03dfa286884a4f412218dfe89777b59c23b84b7bc457fab50663d3",
+  "phonefile.py": "b5ef9a3e7ceca7f6ce80142454492d414fd465f07070851923da3e4a263041b8"
  }
 }
