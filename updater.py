@@ -7,7 +7,7 @@ import urllib.request
 
 from engine import app_dir
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 BASE = os.environ.get(
     "KINVITE_UPDATE_BASE",
     "https://raw.githubusercontent.com/Shop-on-88/kinvite-releases/main/",

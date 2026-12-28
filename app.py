@@ -527,7 +527,7 @@ class App:
         ttk.Entry(r1, textvariable=v_path, state="readonly").pack(side="left", fill="x", expand=True)
         btn_file = ttk.Button(r1, text="파일 선택")
         btn_file.pack(side="left", padx=6)
-        ttk.Label(f, text="한 줄에 번호 하나 (이름이 있으면 같은 줄에 함께). 예)  홍길동, 010-1234-5678   또는   +639159205000",
+        ttk.Label(f, text="한 줄에 번호 하나 (이름이 있으면 같은 줄에 함께). 예)  홍길동, 010-1234-5678   또는   +639171234567",
                   style="Dim.TLabel", wraplength=540).pack(anchor="w")
 
         ttk.Label(f, text="② 기본 국가번호 (+ 없이 쓴 번호에 붙입니다)", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
