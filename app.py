@@ -392,7 +392,7 @@ class App:
         f.pack(fill="both", expand=True, padx=16, pady=14)
         st = {"items": [], "invalid": [], "dup": 0, "raw": None}
         v_path = tk.StringVar()
-        v_cc = tk.StringVar(value=str(self.store.cfg.get("import", {}).get("cc", "82")))
+        v_cc = tk.StringVar(value=phonefile.country_label(self.store.cfg.get("import", {}).get("cc", "82")))
         v_fmt = tk.StringVar(value="csv")
         ttk.Label(f, text="① 전화번호 파일 (csv · txt · 엑셀)", style="Panel.TLabel").pack(anchor="w")
         r1 = ttk.Frame(f, style="Panel.TFrame")
@@ -400,11 +400,11 @@ class App:
         ttk.Entry(r1, textvariable=v_path, state="readonly").pack(side="left", fill="x", expand=True)
         btn_file = ttk.Button(r1, text="파일 선택")
         btn_file.pack(side="left", padx=6)
-        ttk.Label(f, text="② 번호 앞에 +국가번호가 없을 때 붙일 국가번호", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
+        ttk.Label(f, text="② 번호 앞에 +국가번호가 없을 때 붙일 나라", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
         r2 = ttk.Frame(f, style="Panel.TFrame")
         r2.pack(fill="x", pady=4)
-        ttk.Entry(r2, textvariable=v_cc, width=6).pack(side="left")
-        ttk.Label(r2, text="  한국 82 · 필리핀 63 · 미국 1 · 일본 81 (이미 +로 시작하는 번호는 그대로 둡니다)",
+        ttk.Combobox(r2, textvariable=v_cc, values=phonefile.country_labels(), width=22).pack(side="left")
+        ttk.Label(r2, text="  목록에서 고르세요 (이미 +로 시작하는 번호는 그대로 둡니다)",
                   style="Dim.TLabel").pack(side="left")
         ttk.Label(f, text="③ 저장 형식", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
         r3 = ttk.Frame(f, style="Panel.TFrame")
@@ -428,7 +428,7 @@ class App:
         def recalc(*_):
             if st["raw"] is None:
                 return
-            items, invalid, dup = phonefile.parse_numbers(st["raw"], v_cc.get())
+            items, invalid, dup = phonefile.parse_numbers(st["raw"], phonefile.country_code(v_cc.get()))
             st.update(items=items, invalid=invalid, dup=dup)
             txt = "변환 가능한 번호 %d개" % len(items)
             if dup:
@@ -514,7 +514,7 @@ class App:
         f.pack(fill="both", expand=True, padx=16, pady=14)
         st = {"items": [], "rows": [], "report": [], "path": "", "rawrows": None}
         v_path = tk.StringVar()
-        v_cc = tk.StringVar(value=str(ic.get("cc", "82")))
+        v_cc = tk.StringVar(value=phonefile.country_label(ic.get("cc", "82")))
         v_lim = tk.StringVar(value=str(ic["limit"]))
         v_batch = tk.StringVar(value=str(ic["batch"]))
         v_dmin = tk.StringVar(value=str(ic["dmin"]))
@@ -530,11 +530,11 @@ class App:
         ttk.Label(f, text="한 줄에 번호 하나 (이름이 있으면 같은 줄에 함께). 예)  홍길동, 010-1234-5678   또는   +639171234567",
                   style="Dim.TLabel", wraplength=540).pack(anchor="w")
 
-        ttk.Label(f, text="② 기본 국가번호 (+ 없이 쓴 번호에 붙입니다)", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
+        ttk.Label(f, text="② 기본 나라 (+ 없이 쓴 번호에 국가번호를 붙입니다)", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
         r2 = ttk.Frame(f, style="Panel.TFrame")
         r2.pack(fill="x", pady=4)
-        ttk.Entry(r2, textvariable=v_cc, width=6).pack(side="left")
-        ttk.Label(r2, text="  한국 82 · 필리핀 63 · 미국 1 · 일본 81 (0으로 시작하는 번호는 0을 빼고 붙입니다)", style="Dim.TLabel").pack(side="left")
+        ttk.Combobox(r2, textvariable=v_cc, values=phonefile.country_labels(), width=22).pack(side="left")
+        ttk.Label(r2, text="  목록에서 고르세요 (0으로 시작하는 번호는 0을 빼고 붙입니다)", style="Dim.TLabel").pack(side="left")
         summ = ttk.Label(f, text="파일을 선택해 주세요.", style="Panel.TLabel", wraplength=540, justify="left")
         summ.pack(anchor="w", pady=10)
 
@@ -574,7 +574,7 @@ class App:
         def recalc(*_):
             if st["rawrows"] is None:
                 return
-            items, invalid, dup = phonefile.parse_numbers(st["rawrows"], v_cc.get())
+            items, invalid, dup = phonefile.parse_numbers(st["rawrows"], phonefile.country_code(v_cc.get()))
             st["items"] = items
             done = sum(1 for it in items if self.store.is_done("import", "phones", it["phone"]))
             txt = "사용할 수 있는 번호 %d개" % len(items)
@@ -622,7 +622,7 @@ class App:
                 messagebox.showwarning("K INVITE", "속도 칸에는 숫자를 입력해 주세요.", parent=d)
                 return
             self.store.cfg["import"] = {"limit": lim, "batch": bat, "dmin": dmin, "dmax": dmax,
-                                        "cc": v_cc.get().strip(), "load": bool(v_load.get())}
+                                        "cc": phonefile.country_code(v_cc.get()), "load": bool(v_load.get())}
             self.store.save_cfg()
             todo = [it for it in st["items"] if not self.store.is_done("import", "phones", it["phone"])]
             if not messagebox.askyesno("연락처 등록", "번호 %d개를 이 계정의 연락처로 등록합니다.\n(오늘 최대 %d개까지, %d개씩 나눠서 진행)\n\n시작할까요?" % (

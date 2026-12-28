@@ -138,3 +138,27 @@ def write_items(path, items, fmt="csv"):
         w.writerow(head)
         for it in items:
             w.writerow([it["phone"], it["first"], it["last"]])
+
+
+COUNTRIES = [("한국", "82"), ("필리핀", "63"), ("미국·캐나다", "1"), ("일본", "81"), ("중국", "86"),
+             ("대만", "886"), ("홍콩", "852"), ("베트남", "84"), ("태국", "66"), ("인도네시아", "62"),
+             ("말레이시아", "60"), ("싱가포르", "65"), ("캄보디아", "855"), ("몽골", "976"),
+             ("우즈베키스탄", "998"), ("러시아·카자흐스탄", "7"), ("인도", "91"), ("호주", "61"),
+             ("영국", "44"), ("독일", "49"), ("프랑스", "33"), ("아랍에미리트", "971")]
+
+
+def country_labels():
+    return ["%s  +%s" % (n, c) for n, c in COUNTRIES]
+
+
+def country_label(code):
+    code = _digits(code or "")
+    for n, c in COUNTRIES:
+        if c == code:
+            return "%s  +%s" % (n, c)
+    return code  # 목록에 없는 국가는 숫자 그대로 (직접 입력)
+
+
+def country_code(label):
+    """콤보박스 글자(예: '필리핀  +63' 또는 직접 입력한 '65') -> 숫자만"""
+    return _digits(label or "")
