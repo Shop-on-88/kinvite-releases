@@ -147,6 +147,7 @@ class App:
         bar2.pack(fill="x", padx=8, pady=(0, 6))
         ttk.Button(bar2, text="📥 파일로 연락처 등록", command=self.import_dialog).pack(side="left", padx=2)
         ttk.Button(bar2, text="💾 내 연락처 백업(다운로드)", command=self.export_contacts).pack(side="left", padx=2)
+        ttk.Button(bar2, text="🌐 번호 국가번호 통일(파일 변환)", command=self.convert_dialog).pack(side="left", padx=2)
         ttk.Label(bar2, text="전화번호 파일(csv·txt·엑셀)을 올려 한 번에 연락처로 등록하고, 등록된 연락처는 파일로 내려받습니다.",
                   style="Dim.TLabel").pack(side="left", padx=10)
 
@@ -379,6 +380,122 @@ class App:
             self.log("연락처 %d명 백업 저장: %s" % (len(rows), fn))
             messagebox.showinfo("연락처 백업", msg)
         self.call(self.eng.get_contacts(a), ok)
+
+    def convert_dialog(self):
+        """번호 파일을 올리면 +국가번호 형식으로 통일해서 새 파일로 저장 (로그인 불필요)"""
+        d = tk.Toplevel(self.root)
+        d.title("번호 국가번호 통일")
+        d.configure(bg=PANEL)
+        d.geometry("580x430")
+        d.transient(self.root)
+        f = ttk.Frame(d, style="Panel.TFrame")
+        f.pack(fill="both", expand=True, padx=16, pady=14)
+        st = {"items": [], "invalid": [], "dup": 0, "raw": None}
+        v_path = tk.StringVar()
+        v_cc = tk.StringVar(value=str(self.store.cfg.get("import", {}).get("cc", "82")))
+        v_fmt = tk.StringVar(value="csv")
+        ttk.Label(f, text="① 전화번호 파일 (csv · txt · 엑셀)", style="Panel.TLabel").pack(anchor="w")
+        r1 = ttk.Frame(f, style="Panel.TFrame")
+        r1.pack(fill="x", pady=4)
+        ttk.Entry(r1, textvariable=v_path, state="readonly").pack(side="left", fill="x", expand=True)
+        btn_file = ttk.Button(r1, text="파일 선택")
+        btn_file.pack(side="left", padx=6)
+        ttk.Label(f, text="② 번호 앞에 +국가번호가 없을 때 붙일 국가번호", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
+        r2 = ttk.Frame(f, style="Panel.TFrame")
+        r2.pack(fill="x", pady=4)
+        ttk.Entry(r2, textvariable=v_cc, width=6).pack(side="left")
+        ttk.Label(r2, text="  한국 82 · 필리핀 63 · 미국 1 · 일본 81 (이미 +로 시작하는 번호는 그대로 둡니다)",
+                  style="Dim.TLabel").pack(side="left")
+        ttk.Label(f, text="③ 저장 형식", style="Panel.TLabel").pack(anchor="w", pady=(12, 0))
+        r3 = ttk.Frame(f, style="Panel.TFrame")
+        r3.pack(fill="x", pady=4)
+        ttk.Radiobutton(r3, text="CSV (엑셀에서 열림)", variable=v_fmt, value="csv").pack(side="left")
+        ttk.Radiobutton(r3, text="엑셀 .xlsx", variable=v_fmt, value="xlsx").pack(side="left", padx=12)
+        ttk.Radiobutton(r3, text="번호만 txt", variable=v_fmt, value="txt").pack(side="left")
+        ttk.Label(f, text="※ 엑셀에서 CSV를 열면 앞의 + 가 지워져 보일 수 있습니다. 엑셀로 열어 볼 거면 .xlsx 를 고르세요.",
+                  style="Dim.TLabel", wraplength=540).pack(anchor="w")
+        summ = ttk.Label(f, text="파일을 선택해 주세요.", style="Panel.TLabel", wraplength=540, justify="left")
+        summ.pack(anchor="w", pady=12)
+        btn_go = ttk.Button(f, text="💾 통일해서 파일로 저장", style="Gold.TButton", state="disabled")
+        btn_go.pack(anchor="w")
+
+        def alive():
+            try:
+                return d.winfo_exists()
+            except Exception:
+                return False
+
+        def recalc(*_):
+            if st["raw"] is None:
+                return
+            items, invalid, dup = phonefile.parse_numbers(st["raw"], v_cc.get())
+            st.update(items=items, invalid=invalid, dup=dup)
+            txt = "변환 가능한 번호 %d개" % len(items)
+            if dup:
+                txt += " · 중복 %d개 제외" % dup
+            if invalid:
+                txt += " · 형식이 잘못된 번호 %d개 제외 (예: %s)" % (len(invalid), invalid[0])
+            if items:
+                txt += "\n예시: %s" % items[0]["phone"]
+            summ.configure(text=txt)
+            btn_go.configure(state="normal" if items else "disabled")
+
+        def loaded(rows, err):
+            if not alive():
+                return
+            if err is not None:
+                summ.configure(text="파일을 읽지 못했습니다: %s" % err)
+                return
+            st["raw"] = rows
+            recalc()
+
+        def pick():
+            fn = filedialog.askopenfilename(parent=d, title="전화번호 파일 선택", filetypes=[
+                ("전화번호 파일", "*.csv *.txt *.xlsx *.xlsm"), ("모든 파일", "*.*")])
+            if not fn:
+                return
+            v_path.set(fn)
+            summ.configure(text="파일을 읽는 중...")
+
+            def work():
+                try:
+                    if fn.lower().endswith((".xlsx", ".xlsm")) and not self.ensure_openpyxl():
+                        raise RuntimeError("엑셀 읽기 기능이 없습니다. 엑셀을 CSV로 저장해서 올려 주세요.")
+                    rows, err = phonefile.read_rows(fn), None
+                except Exception as e:  # noqa
+                    rows, err = None, e
+                self.ui(loaded, rows, err)
+            threading.Thread(target=work, daemon=True).start()
+
+        def save():
+            fmt = v_fmt.get()
+            if fmt == "xlsx" and not self.ensure_openpyxl():
+                messagebox.showwarning("K INVITE", "엑셀 저장 기능을 설치하지 못했습니다. CSV로 저장해 주세요.", parent=d)
+                return
+            base = os.path.splitext(os.path.basename(v_path.get() or "phones"))[0] + "_국가번호통일"
+            fn = filedialog.asksaveasfilename(parent=d, title="저장", defaultextension="." + fmt,
+                                              initialfile=base + "." + fmt,
+                                              filetypes=[(fmt.upper() + " 파일", "*." + fmt)])
+            if not fn:
+                return
+            try:
+                phonefile.write_items(fn, st["items"], fmt)
+                bad = ""
+                if st["invalid"]:
+                    bf = os.path.splitext(fn)[0] + "_제외된번호.txt"
+                    with open(bf, "w", encoding="utf-8-sig") as bfh:
+                        bfh.write("\n".join(st["invalid"]))
+                    bad = "\n\n형식이 잘못된 번호 %d개는 별도 파일로 저장했습니다.\n%s" % (len(st["invalid"]), bf)
+            except Exception as e:  # noqa
+                messagebox.showerror("K INVITE", "저장하지 못했습니다.\n%s" % e, parent=d)
+                return
+            self.log("국가번호 통일 파일 저장: %d개 → %s" % (len(st["items"]), fn))
+            messagebox.showinfo("K INVITE", "번호 %d개를 +국가번호 형식으로 저장했습니다.\n%s%s" % (
+                len(st["items"]), fn, bad), parent=d)
+
+        btn_file.configure(command=pick)
+        btn_go.configure(command=save)
+        v_cc.trace_add("write", recalc)
 
     def import_dialog(self):
         a = self.acct()

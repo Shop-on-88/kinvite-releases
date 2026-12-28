@@ -114,3 +114,27 @@ def parse_numbers(rows, cc):
         last = names[1] if len(names) > 1 else ""
         items.append({"phone": phone, "first": first, "last": last})
     return items, invalid, dup
+
+
+def write_items(path, items, fmt="csv"):
+    """items 를 csv / xlsx / txt(번호만) 로 저장"""
+    if fmt == "txt":
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            f.write("\r\n".join(it["phone"] for it in items))
+        return
+    head = ["전화번호", "이름", "성"]
+    if fmt == "xlsx":
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(head)
+        for it in items:
+            ws.append([it["phone"], it["first"], it["last"]])  # 문자열이라 +가 유지됨
+        ws.column_dimensions["A"].width = 20
+        wb.save(path)
+        return
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(head)
+        for it in items:
+            w.writerow([it["phone"], it["first"], it["last"]])
